@@ -104,11 +104,11 @@ const MAX_TRACE_NODES = 200;
 // Helpers
 // ---------------------------------------------------------------------------
 
-function isLink(value) {
+export function isLink(value) {
     return Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && Number.isInteger(value[1]);
 }
 
-function nodesOf(workflow) {
+export function nodesOf(workflow) {
     return Object.entries(workflow).filter(([, node]) => node && typeof node === "object" && typeof node.class_type === "string");
 }
 
@@ -247,6 +247,39 @@ export function findUnresolvedPlaceholders(workflow) {
     return [...new Set(collectPlaceholderStrings(workflow))];
 }
 
+/**
+ * Finds the sampler that makes the image: the only KSampler/KSamplerAdvanced, or,
+ * with several (e.g. a hires pass), the one whose latent comes from an empty-latent
+ * node rather than from another sampler.
+ * @param {object} workflow
+ * @returns {{ primary: string, samplers: string[] } | { error: string }}
+ */
+export function findPrimarySampler(workflow) {
+    const nodes = nodesOf(workflow);
+    const samplers = nodes.filter(([, n]) => n.class_type in SAMPLER_INPUTS).map(([id]) => id);
+    const unsupported = nodes.filter(([, n]) => UNSUPPORTED_SAMPLERS.includes(n.class_type));
+
+    if (samplers.length === 0) {
+        return {
+            error: unsupported.length > 0
+                ? `${unsupported[0][1].class_type} graphs can't be filled automatically; add placeholders.`
+                : "No KSampler / KSamplerAdvanced node found.",
+        };
+    }
+    if (samplers.length === 1) return { primary: samplers[0], samplers };
+
+    const fromEmpty = samplers.filter((id) => {
+        const latent = workflow[id].inputs?.latent_image;
+        if (!isLink(latent)) return false;
+        const sources = traceUpstream(workflow, id, (n, nid) => isLatentSource(n) || samplers.includes(nid), { from: ["latent_image"], via: LATENT_INPUTS });
+        return sources.length > 0 && sources.every((sid) => !samplers.includes(sid));
+    });
+    if (fromEmpty.length !== 1) {
+        return { error: "Several samplers and no single first pass could be identified; add placeholders." };
+    }
+    return { primary: fromEmpty[0], samplers };
+}
+
 // ---------------------------------------------------------------------------
 // Auto-fill
 // ---------------------------------------------------------------------------
@@ -308,33 +341,12 @@ export function planAutoFill(workflow, { mode = "auto" } = {}) {
     const skipAll = (reason) => wanted.forEach((role) => skip(role, reason));
 
     // --- Find the sampler -------------------------------------------------
-    const nodes = nodesOf(workflow);
-    const samplers = nodes.filter(([, n]) => n.class_type in SAMPLER_INPUTS).map(([id]) => id);
-    const unsupported = nodes.filter(([, n]) => UNSUPPORTED_SAMPLERS.includes(n.class_type));
-
-    if (samplers.length === 0) {
-        skipAll(unsupported.length > 0
-            ? `${unsupported[0][1].class_type} graphs can't be filled automatically; add placeholders.`
-            : "No KSampler / KSamplerAdvanced node found.");
+    const found = findPrimarySampler(workflow);
+    if (found.error) {
+        skipAll(found.error);
         return plan;
     }
-
-    // With several samplers (e.g. a hires pass), the primary one is the sampler
-    // whose latent comes from an empty-latent node rather than from another sampler.
-    let primary = samplers[0];
-    if (samplers.length > 1) {
-        const fromEmpty = samplers.filter((id) => {
-            const latent = workflow[id].inputs?.latent_image;
-            if (!isLink(latent)) return false;
-            const sources = traceUpstream(workflow, id, (n, nid) => isLatentSource(n) || samplers.includes(nid), { from: ["latent_image"], via: LATENT_INPUTS });
-            return sources.length > 0 && sources.every((sid) => !samplers.includes(sid));
-        });
-        if (fromEmpty.length !== 1) {
-            skipAll("Several samplers and no single first pass could be identified; add placeholders.");
-            return plan;
-        }
-        primary = fromEmpty[0];
-    }
+    const { primary, samplers } = found;
 
     // --- Sampler settings -------------------------------------------------
     const primaryNode = workflow[primary];

@@ -1,6 +1,7 @@
 import { MODULE_NAME } from "../settings.js";
 import { resolveSeed } from "./state.js";
 import { bindWorkflow, describePlan } from "./workflowBind.js";
+import { findLoras, matchLoraOverrides, applyLoraOverrides } from "./loras.js";
 
 const EXTENSION_FOLDER = `scripts/extensions/third-party/ComfyInject`;
 
@@ -141,7 +142,7 @@ export async function generateImage({ prompt, ar, shot, seed, messageIndex, bypa
 
     // Load and fill the workflow
     const workflow = await loadWorkflow();
-    const { workflow: filled, plan, unresolved } = bindWorkflow(workflow, {
+    const { workflow: bound, plan, unresolved } = bindWorkflow(workflow, {
         CHECKPOINT:       settings.checkpoint,
         POSITIVE_PROMPT:  positivePrompt,
         NEGATIVE_PROMPT:  settings.negative_prompt,
@@ -162,6 +163,20 @@ export async function generateImage({ prompt, ar, shot, seed, messageIndex, bypa
         // Usually a typo, or a SillyTavern placeholder ComfyInject has no value for
         // (%vae%, %clip_skip%, avatars). ComfyUI will most likely reject the job.
         console.warn(`[ComfyInject] Unresolved placeholders in "${settings.workflow}": ${unresolved.join(", ")}`);
+    }
+
+    // LoRA panel adjustments (strength, file, on/off), for this generation only
+    let filled = bound;
+    const loras = findLoras(workflow);
+    if (loras.status === "ok") {
+        const { applied, stale } = matchLoraOverrides(loras, settings.lora_overrides, settings.workflow);
+        filled = applyLoraOverrides(bound, loras, applied, !!settings.lora_separate_strengths);
+        if (Object.keys(applied).length > 0) {
+            console.debug(`[ComfyInject] LoRA adjustments applied to node(s) ${Object.keys(applied).join(", ")}`);
+        }
+        if (stale.length > 0) {
+            console.warn(`[ComfyInject] Saved LoRA settings don't match "${settings.workflow}" any more; using the workflow's own values for: ${stale.map((x) => `#${x.nodeId}`).join(", ")}`);
+        }
     }
 
     // Submit to ComfyUI and wait for the result

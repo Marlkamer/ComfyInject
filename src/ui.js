@@ -2,6 +2,7 @@ import { MODULE_NAME, defaultSettings } from "../settings.js";
 import { openGallery } from "./gallery.js";
 import { planAutoFill, describePlanLines, findModelTargets } from "./workflowBind.js";
 import { extractOptions, describeModelCheck } from "./modelCheck.js";
+import { findLoras, matchLoraOverrides, effectiveLora, describeLoraLines } from "./loras.js";
 import {
     validateName,
     listProfiles,
@@ -75,7 +76,15 @@ const NOTE_COLORS = Object.freeze({
  * @param {Array<{ text: string, level: string }>} lines
  */
 function renderWorkflowNote(lines) {
-    const mapping = $("#comfyinject_workflow_mapping");
+    renderNote($("#comfyinject_workflow_mapping"), lines);
+}
+
+/**
+ * Shows coloured lines in a note element (one block per line).
+ * @param {JQuery} mapping
+ * @param {Array<{ text: string, level: string }>} lines
+ */
+function renderNote(mapping, lines) {
     mapping.empty();
     for (const { text, level } of lines) {
         // .text() rather than HTML so node titles from the workflow can't inject markup
@@ -101,6 +110,8 @@ async function validateWorkflow(filename, { quietSuccess = false } = {}) {
         renderWorkflowNote(lines);
     };
     const showError = (text) => show([{ text, level: "error" }]);
+
+    hideLoraPanel();
 
     if (!filename || !filename.trim()) {
         show([]);
@@ -138,6 +149,9 @@ async function validateWorkflow(filename, { quietSuccess = false } = {}) {
     const planLines = describePlanLines(plan, workflow);
     show(planLines);
     checkedWorkflow = { token, workflow, plan, planLines };
+    loraFound = findLoras(workflow);
+    loraFoundFor = filename;
+    renderLoraPanel();
 
     if (!usable) {
         toastr.warning(`ComfyInject's values won't reach "${filename}". See the note under the Workflow field.`, "ComfyInject");
@@ -145,7 +159,7 @@ async function validateWorkflow(filename, { quietSuccess = false } = {}) {
         toastr.success(`Workflow "${filename}" found!`, "ComfyInject");
     }
 
-    await checkModel();
+    await Promise.all([checkModel(), loraFound.status === "ok" ? fetchLoraList() : null]);
 }
 
 /**
@@ -185,10 +199,205 @@ async function checkModel() {
 }
 
 let modelCheckTimer = null;
+let loraListTimer = null;
 /** Re-runs the model check shortly after typing stops. */
 function scheduleModelCheck() {
     clearTimeout(modelCheckTimer);
     modelCheckTimer = setTimeout(checkModel, 500);
+}
+
+
+// ---------------------------------------------------------------------------
+// LoRA panel
+// ---------------------------------------------------------------------------
+
+let loraFound = null;          // findLoras() result for the checked workflow
+let loraFoundFor = "";         // the workflow filename loraFound belongs to
+let loraAvailable = undefined; // installed LoRA files; null = ComfyUI not reachable; undefined = not asked yet
+let loraListToken = 0;
+
+function hideLoraPanel() {
+    loraFound = null;
+    loraFoundFor = "";
+    $("#comfyinject_lora_panel").hide();
+}
+
+/**
+ * Asks ComfyUI which LoRA files are installed (for the swap dropdowns), then
+ * re-renders the panel.
+ */
+async function fetchLoraList() {
+    const token = ++loraListToken;
+    let list;
+    try {
+        const response = await fetch(`${getSettings().comfy_host}/object_info/LoraLoader`);
+        const data = response.ok ? await response.json() : {};
+        const result = extractOptions(data, "LoraLoader", "lora_name");
+        list = result.status === "ok" ? result.options : null;
+    } catch (err) {
+        list = null;
+    }
+    if (token !== loraListToken) return;
+    loraAvailable = list;
+    renderLoraPanel();
+}
+
+/**
+ * Builds one LoRA's controls: on/off, the LoRA file, and its strength(s).
+ */
+function buildLoraRow(lora, entry, value, separate) {
+    const listed = Array.isArray(loraAvailable);
+    const row = $("<div>").addClass("comfyinject-lora-row").attr("data-node", lora.nodeId).css({
+        border: "1px solid var(--SmartThemeBorderColor)", borderRadius: "4px", padding: "6px", marginTop: "4px",
+    });
+
+    const head = $("<div>").addClass("flex-container flexGap5 alignItemsCenter");
+    const toggle = $("<input type=\"checkbox\">").addClass("comfyinject-lora-enabled").prop("checked", value.enabled);
+    head.append(
+        $("<label>").addClass("checkbox_label").css({ flex: 1, minWidth: 0 })
+            .attr("title", "Off skips this LoRA for generation, so its file isn't loaded")
+            .append(toggle, $("<span>").text(lora.label)),
+    );
+    if (entry) {
+        head.append($("<div>").addClass("menu_button fa-solid fa-rotate-left comfyinject-lora-reset").attr("title", "Back to the workflow's values"));
+    }
+    row.append(head);
+
+    const body = $("<div>").css({ opacity: value.enabled ? 1 : 0.4, pointerEvents: value.enabled ? "auto" : "none", marginTop: "4px" });
+
+    // Which LoRA file — from ComfyUI's installed list; the current one is always shown
+    const select = $("<select>").addClass("text_pole comfyinject-lora-file").attr("title", "LoRA file");
+    const names = listed ? [...loraAvailable] : [];
+    if (!names.includes(value.lora_name)) names.unshift(value.lora_name);
+    for (const name of names) {
+        select.append($("<option>").val(name).text(listed && !loraAvailable.includes(name) ? `${name} (not installed)` : name));
+    }
+    select.val(value.lora_name).prop("disabled", !listed);
+    body.append(select);
+
+    const strengths = $("<div>").addClass("flex-container flexGap5 alignItemsCenter").css({ marginTop: "4px" });
+    const number = (cls, v) => $("<input type=\"number\">").addClass(`text_pole ${cls}`).attr("step", 0.05).css({ width: "6em" }).val(v);
+    if (separate && lora.hasClip) {
+        strengths.append(
+            $("<span>").text("Model"), number("comfyinject-lora-model", value.strength_model),
+            $("<span>").text("Text encoder"), number("comfyinject-lora-clip", value.strength_clip),
+        );
+    } else {
+        strengths.append($("<span>").text("Strength"), number("comfyinject-lora-model", value.strength_model));
+    }
+    body.append(strengths);
+
+    // One strength per LoRA, but the file has two different ones: say what will happen
+    if (!separate && lora.hasClip && !entry && lora.strength_clip !== lora.strength_model) {
+        body.append($("<small>").css({ display: "block", marginTop: "2px" })
+            .text(`The workflow sets the text encoder to ${lora.strength_clip}. Changing the strength sets both.`));
+    }
+    row.append(body);
+    return row;
+}
+
+/**
+ * Renders the LoRA panel for the checked workflow from the live settings.
+ */
+function renderLoraPanel() {
+    const panel = $("#comfyinject_lora_panel");
+    const found = loraFound;
+    if (!found || found.status === "invalid") {
+        panel.hide();
+        return;
+    }
+    const settings = getSettings();
+    const separate = !!settings.lora_separate_strengths;
+    const match = matchLoraOverrides(found, settings.lora_overrides, settings.workflow);
+
+    const list = $("#comfyinject_lora_list").empty();
+    const missing = [];
+    const loras = found.status === "ok" ? found.loras : [];
+    for (const lora of loras) {
+        const entry = match.applied[lora.nodeId];
+        const value = effectiveLora(lora, entry, separate);
+        if (Array.isArray(loraAvailable) && !loraAvailable.includes(value.lora_name)) {
+            missing.push({ label: lora.label, lora_name: value.lora_name });
+        }
+        list.append(buildLoraRow(lora, entry, value, separate));
+    }
+
+    $("#comfyinject_lora_separate").prop("checked", separate);
+    $("#comfyinject_lora_separate_row").toggle(loras.some((l) => l.hasClip));
+    renderNote($("#comfyinject_lora_note"), describeLoraLines(found, match, {
+        available: loraAvailable === undefined ? [] : loraAvailable,
+        missing,
+    }));
+    panel.show();
+}
+
+/**
+ * Changes (patch) or removes (null) one LoRA's adjustment and saves it.
+ * Adjustments are kept for one workflow only; ones that no longer fit the
+ * workflow are dropped at this point.
+ */
+function updateLoraEntry(nodeId, patch) {
+    const settings = getSettings();
+    const found = loraFound;
+    if (!found || found.status !== "ok" || loraFoundFor !== settings.workflow) return;
+    const lora = found.loras.find((l) => l.nodeId === nodeId);
+    if (!lora) return;
+
+    const { applied } = matchLoraOverrides(found, settings.lora_overrides, settings.workflow);
+    const loras = { ...applied };
+    if (patch === null) {
+        delete loras[nodeId];
+    } else {
+        const base = loras[nodeId] ?? {
+            file_name: lora.lora_name,
+            enabled: true,
+            lora_name: lora.lora_name,
+            strength_model: lora.strength_model,
+            strength_clip: lora.strength_clip,
+        };
+        loras[nodeId] = { ...base, ...patch };
+    }
+    settings.lora_overrides = { workflow: settings.workflow, loras };
+    saveSettings();
+}
+
+/**
+ * Wires the LoRA panel controls (rows are re-rendered, so events are delegated).
+ */
+function wireLoraEvents() {
+    const list = $("#comfyinject_lora_list");
+    const nodeOf = (el) => String($(el).closest(".comfyinject-lora-row").data("node"));
+
+    list.on("change", ".comfyinject-lora-enabled", function () {
+        updateLoraEntry(nodeOf(this), { enabled: $(this).prop("checked") });
+        renderLoraPanel();
+    });
+    list.on("change", ".comfyinject-lora-file", function () {
+        updateLoraEntry(nodeOf(this), { lora_name: String($(this).val()) });
+        renderLoraPanel();
+    });
+    // Strengths save while typing; the panel re-renders when the field is left
+    list.on("input", ".comfyinject-lora-model", function () {
+        const v = parseFloat($(this).val());
+        if (!Number.isFinite(v)) return;
+        // With one strength per LoRA, the text encoder follows the model strength
+        updateLoraEntry(nodeOf(this), getSettings().lora_separate_strengths ? { strength_model: v } : { strength_model: v, strength_clip: v });
+    });
+    list.on("input", ".comfyinject-lora-clip", function () {
+        const v = parseFloat($(this).val());
+        if (Number.isFinite(v)) updateLoraEntry(nodeOf(this), { strength_clip: v });
+    });
+    list.on("change", ".comfyinject-lora-model, .comfyinject-lora-clip", () => renderLoraPanel());
+    list.on("click", ".comfyinject-lora-reset", function () {
+        updateLoraEntry(nodeOf(this), null);
+        renderLoraPanel();
+    });
+
+    $("#comfyinject_lora_separate").on("change", function () {
+        getSettings().lora_separate_strengths = $(this).prop("checked");
+        saveSettings();
+        renderLoraPanel();
+    });
 }
 
 /**
@@ -356,6 +565,10 @@ function wireEvents() {
         getSettings().comfy_host = $(this).val();
         saveSettings();
         scheduleModelCheck();
+        clearTimeout(loraListTimer);
+        loraListTimer = setTimeout(() => {
+            if (loraFound?.status === "ok") fetchLoraList();
+        }, 500);
     });
 
     // Checkpoint — text input
@@ -409,6 +622,8 @@ function wireEvents() {
     $("#comfyinject_workflow").on("input", function () {
         getSettings().workflow = $(this).val();
         saveSettings();
+        // The panel belongs to the previous file until the new one is checked
+        hideLoraPanel();
 
         // Debounce — validate 1.5s after the user stops typing
         clearTimeout(workflowValidateTimer);
@@ -590,7 +805,7 @@ function wireEvents() {
     // Reset button — resets everything except comfy_host, checkpoint, and workflow
     $("#comfyinject_reset").on("click", function () {
         const settings = getSettings();
-        const { comfy_host, checkpoint, workflow, profiles, active_profile } = settings;
+        const { comfy_host, checkpoint, workflow, profiles, active_profile, lora_overrides, lora_separate_strengths } = settings;
 
         // Reset to defaults
         Object.assign(settings, structuredClone(defaultSettings));
@@ -599,6 +814,9 @@ function wireEvents() {
         settings.comfy_host = comfy_host;
         settings.checkpoint = checkpoint;
         settings.workflow = workflow;
+        // LoRA adjustments belong with the workflow, not Advanced Settings
+        settings.lora_overrides = lora_overrides;
+        settings.lora_separate_strengths = lora_separate_strengths;
 
         // Restore the profile store — resetting the live values must never delete
         // saved profiles. The active profile stays selected and shows as modified.
@@ -833,6 +1051,7 @@ export async function initUI() {
     renderProfileBar();
     wireEvents();
     wireProfileEvents();
+    wireLoraEvents();
 
     // Silently try to populate the checkpoint list on load — no toast if ComfyUI isn't running
     refreshCheckpointList(false);
