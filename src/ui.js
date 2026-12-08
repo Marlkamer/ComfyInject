@@ -1,6 +1,7 @@
 import { MODULE_NAME, defaultSettings } from "../settings.js";
 import { openGallery } from "./gallery.js";
-import { planAutoFill, describePlanLines } from "./workflowBind.js";
+import { planAutoFill, describePlanLines, findModelTargets } from "./workflowBind.js";
+import { extractOptions, describeModelCheck } from "./modelCheck.js";
 import {
     validateName,
     listProfiles,
@@ -53,6 +54,11 @@ async function fetchCheckpoints() {
 }
 
 let workflowCheckToken = 0;
+let modelCheckToken = 0;
+
+// The last workflow that was read successfully, so the model check can be re-run
+// (e.g. when the Checkpoint field changes) without fetching the file again.
+let checkedWorkflow = null; // { token, workflow, plan, planLines }
 
 // Colours for the lines of the note under the Workflow field. Green and red come
 // from the SillyTavern theme; ST has no amber, so that one is fixed.
@@ -64,25 +70,35 @@ const NOTE_COLORS = Object.freeze({
 });
 
 /**
+ * Shows lines in the note under the Workflow field, each coloured on its own so
+ * one caveat doesn't make the whole note look like an error.
+ * @param {Array<{ text: string, level: string }>} lines
+ */
+function renderWorkflowNote(lines) {
+    const mapping = $("#comfyinject_workflow_mapping");
+    mapping.empty();
+    for (const { text, level } of lines) {
+        // .text() rather than HTML so node titles from the workflow can't inject markup
+        mapping.append($("<span>").css({ display: "block", color: NOTE_COLORS[level] ?? "" }).text(text));
+    }
+    mapping.toggle(lines.length > 0);
+}
+
+/**
  * Validates a workflow file: that it exists, parses, and how ComfyInject's values
  * will reach it (placeholders and/or no-placeholder filling). The result is shown under the
- * Workflow field so problems are visible before the first generation.
+ * Workflow field so problems are visible before the first generation. Then runs the
+ * model check, which adds its line once ComfyUI has answered.
  * @param {string} filename - The workflow filename to validate
  * @param {object} [options]
  * @param {boolean} [options.quietSuccess=false] - Only toast on failure
  */
 async function validateWorkflow(filename, { quietSuccess = false } = {}) {
-    const mapping = $("#comfyinject_workflow_mapping");
     const token = ++workflowCheckToken;
-    // Each line is coloured on its own, so one caveat doesn't make the whole note look like an error
+    checkedWorkflow = null;
     const show = (lines) => {
         if (token !== workflowCheckToken) return; // a newer check superseded this one
-        mapping.empty();
-        for (const { text, level } of lines) {
-            // .text() rather than HTML so node titles from the workflow can't inject markup
-            mapping.append($("<span>").css({ display: "block", color: NOTE_COLORS[level] ?? "" }).text(text));
-        }
-        mapping.toggle(lines.length > 0);
+        renderWorkflowNote(lines);
     };
     const showError = (text) => show([{ text, level: "error" }]);
 
@@ -115,15 +131,64 @@ async function validateWorkflow(filename, { quietSuccess = false } = {}) {
         return;
     }
 
+    if (token !== workflowCheckToken) return;
+
     const plan = planAutoFill(workflow, { mode: getSettings().no_placeholder_mode ?? "auto" });
     const usable = plan.active ? plan.bindings.length > 0 : plan.explicit.length > 0;
-    show(describePlanLines(plan, workflow));
+    const planLines = describePlanLines(plan, workflow);
+    show(planLines);
+    checkedWorkflow = { token, workflow, plan, planLines };
 
     if (!usable) {
         toastr.warning(`ComfyInject's values won't reach "${filename}". See the note under the Workflow field.`, "ComfyInject");
     } else if (!quietSuccess) {
         toastr.success(`Workflow "${filename}" found!`, "ComfyInject");
     }
+
+    await checkModel();
+}
+
+/**
+ * Model check: asks ComfyUI which models the workflow's loader node accepts and
+ * adds a line to the Workflow note saying whether the Checkpoint field's model is
+ * one of them. Only warns; generation is never blocked. Re-run when the workflow,
+ * the Checkpoint field or the ComfyUI host changes.
+ */
+async function checkModel() {
+    const current = checkedWorkflow;
+    if (!current || current.token !== workflowCheckToken) return; // no usable workflow to check against
+    const token = ++modelCheckToken;
+    const stillCurrent = () => token === modelCheckToken && current.token === workflowCheckToken;
+
+    const targets = findModelTargets(current.workflow, current.plan);
+    const settings = getSettings();
+
+    let results = {};
+    if (targets.length > 0 && (settings.checkpoint ?? "").trim()) {
+        for (const classType of new Set(targets.map((t) => t.classType))) {
+            try {
+                const response = await fetch(`${settings.comfy_host}/object_info/${encodeURIComponent(classType)}`);
+                // A non-OK answer still means ComfyUI is there; treat the class as unknown
+                const data = response.ok ? await response.json() : {};
+                for (const t of targets.filter((t) => t.classType === classType)) {
+                    results[classType] = extractOptions(data, classType, t.input);
+                }
+            } catch (err) {
+                results = null; // ComfyUI not reachable
+                break;
+            }
+        }
+    }
+
+    if (!stillCurrent()) return; // the workflow or model changed while waiting
+    renderWorkflowNote([...current.planLines, ...describeModelCheck(targets, settings.checkpoint, results)]);
+}
+
+let modelCheckTimer = null;
+/** Re-runs the model check shortly after typing stops. */
+function scheduleModelCheck() {
+    clearTimeout(modelCheckTimer);
+    modelCheckTimer = setTimeout(checkModel, 500);
 }
 
 /**
@@ -290,12 +355,14 @@ function wireEvents() {
     $("#comfyinject_host").on("input", function () {
         getSettings().comfy_host = $(this).val();
         saveSettings();
+        scheduleModelCheck();
     });
 
     // Checkpoint — text input
     $("#comfyinject_checkpoint").on("input", function () {
         getSettings().checkpoint = $(this).val();
         saveSettings();
+        scheduleModelCheck();
     });
 
     // Checkpoint — arrow button toggles dropdown
@@ -320,6 +387,7 @@ function wireEvents() {
         getSettings().checkpoint = value;
         saveSettings();
         $("#comfyinject_checkpoint_dropdown").hide();
+        checkModel();
     });
 
     // Checkpoint — hover highlight
