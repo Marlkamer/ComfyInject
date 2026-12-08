@@ -1,7 +1,7 @@
 import { MODULE_NAME } from "../settings.js";
 import { resolveSeed } from "./state.js";
 import { bindWorkflow, describePlan } from "./workflowBind.js";
-import { findLoras, matchLoraOverrides, applyLoraOverrides } from "./loras.js";
+import { findLoras, matchLoraOverrides, applyLoraOverrides, activeTriggerWords } from "./loras.js";
 
 const EXTENSION_FOLDER = `scripts/extensions/third-party/ComfyInject`;
 
@@ -131,17 +131,26 @@ export async function generateImage({ prompt, ar, shot, seed, messageIndex, bypa
     const prepend = settings.prepend_prompt?.trim() ?? "";
     const append = settings.append_prompt?.trim() ?? "";
 
-    // Build the final positive prompt: prepend prompt, shot tags, LLM prompt, append prompt
-    const parts = [prepend, shotTag, prompt, append].filter(Boolean);
+    // Load the workflow and work out its LoRAs first: their trigger words go into the prompt
+    const workflow = await loadWorkflow();
+    const loras = findLoras(workflow);
+    const { applied, stale } = matchLoraOverrides(loras, settings.lora_overrides, settings.workflow);
+    const separate = !!settings.lora_separate_strengths;
+    const triggerWords = activeTriggerWords(loras, applied, separate, settings.lora_triggers);
+
+    // Build the final positive prompt: prepend prompt, LoRA trigger words, shot tags, LLM prompt, append prompt
+    const parts = [prepend, ...triggerWords, shotTag, prompt, append].filter(Boolean);
     const positivePrompt = parts.join(", ");
+    if (triggerWords.length > 0) {
+        console.debug(`[ComfyInject] LoRA trigger words added: ${triggerWords.join(", ")}`);
+    }
 
     // Resolve seed — use locked seed mode if enabled (unless bypassed by retry), otherwise use the provided seed
     const effectiveSeed = (settings.seed_lock_enabled && !bypassSeedLock)
         ? resolveSeed(settings.seed_lock_mode === "CUSTOM" ? settings.seed_lock_value : settings.seed_lock_mode, messageIndex)
         : seed;
 
-    // Load and fill the workflow
-    const workflow = await loadWorkflow();
+    // Fill the workflow
     const { workflow: bound, plan, unresolved } = bindWorkflow(workflow, {
         CHECKPOINT:       settings.checkpoint,
         POSITIVE_PROMPT:  positivePrompt,
@@ -167,10 +176,8 @@ export async function generateImage({ prompt, ar, shot, seed, messageIndex, bypa
 
     // LoRA panel adjustments (strength, file, on/off), for this generation only
     let filled = bound;
-    const loras = findLoras(workflow);
     if (loras.status === "ok") {
-        const { applied, stale } = matchLoraOverrides(loras, settings.lora_overrides, settings.workflow);
-        filled = applyLoraOverrides(bound, loras, applied, !!settings.lora_separate_strengths);
+        filled = applyLoraOverrides(bound, loras, applied, separate);
         if (Object.keys(applied).length > 0) {
             console.debug(`[ComfyInject] LoRA adjustments applied to node(s) ${Object.keys(applied).join(", ")}`);
         }

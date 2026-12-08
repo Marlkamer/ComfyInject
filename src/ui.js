@@ -2,7 +2,7 @@ import { MODULE_NAME, defaultSettings } from "../settings.js";
 import { openGallery } from "./gallery.js";
 import { planAutoFill, describePlanLines, findModelTargets } from "./workflowBind.js";
 import { extractOptions, describeModelCheck } from "./modelCheck.js";
-import { findLoras, matchLoraOverrides, effectiveLora, describeLoraLines } from "./loras.js";
+import { findLoras, matchLoraOverrides, effectiveLora, describeLoraLines, suggestTriggerWords } from "./loras.js";
 import {
     validateName,
     listProfiles,
@@ -216,6 +216,10 @@ let loraFoundFor = "";         // the workflow filename loraFound belongs to
 let loraAvailable = undefined; // installed LoRA files; null = ComfyUI not reachable; undefined = not asked yet
 let loraListToken = 0;
 
+// Trigger-word suggestions read from each LoRA file, by "<host>|<file>":
+// { explicit, tags } once read; a Promise while ComfyUI is being asked.
+const triggerSuggestions = new Map();
+
 function hideLoraPanel() {
     loraFound = null;
     loraFoundFor = "";
@@ -287,6 +291,19 @@ function buildLoraRow(lora, entry, value, separate) {
     }
     body.append(strengths);
 
+    // Trigger words — saved per LoRA file, so they follow a swapped file
+    const triggers = getSettings().lora_triggers ?? {};
+    body.append(
+        $("<div>").addClass("flex-container flexGap5 alignItemsCenter").css({ marginTop: "4px" }).append(
+            $("<span>").text("Trigger words"),
+            $("<input type=\"text\">").addClass("text_pole comfyinject-lora-triggers")
+                .attr({ placeholder: "Optional", "data-file": value.lora_name })
+                .css({ flex: 1, minWidth: 0 })
+                .val(triggers[value.lora_name] ?? ""),
+        ),
+        $("<div>").addClass("comfyinject-lora-suggest").attr("data-file", value.lora_name).css({ marginTop: "2px" }),
+    );
+
     // One strength per LoRA, but the file has two different ones: say what will happen
     if (!separate && lora.hasClip && !entry && lora.strength_clip !== lora.strength_model) {
         body.append($("<small>").css({ display: "block", marginTop: "2px" })
@@ -294,6 +311,92 @@ function buildLoraRow(lora, entry, value, separate) {
     }
     row.append(body);
     return row;
+}
+
+
+/**
+ * Asks ComfyUI for a LoRA file's stored information and returns trigger-word
+ * suggestions from it (empty when the file stores none). Cached per host and file.
+ * @returns {Promise<{ explicit: string[], tags: string[] }|null>} null if ComfyUI couldn't be reached
+ */
+function loadTriggerSuggestions(file) {
+    const host = getSettings().comfy_host;
+    const key = `${host}|${file}`;
+    if (triggerSuggestions.has(key)) return Promise.resolve(triggerSuggestions.get(key));
+    const request = (async () => {
+        try {
+            const response = await fetch(`${host}/view_metadata/loras?filename=${encodeURIComponent(file)}`);
+            // 404 = no stored information (or not a .safetensors file)
+            return suggestTriggerWords(response.ok ? await response.json() : null);
+        } catch (err) {
+            return null;
+        }
+    })();
+    triggerSuggestions.set(key, request);
+    return request.then((result) => {
+        if (result === null) triggerSuggestions.delete(key); // try again later
+        else triggerSuggestions.set(key, result);
+        return result;
+    });
+}
+
+/**
+ * Fills a row's suggestion area: words from the file, clickable to add them to
+ * the trigger-word field. Words already in the field aren't offered again.
+ */
+function renderTriggerSuggestions(container, suggestions) {
+    container.empty();
+    if (!suggestions) return; // ComfyUI not reachable; the panel note already says so
+    const field = container.closest(".comfyinject-lora-row").find(".comfyinject-lora-triggers");
+    const typed = splitWords(field.val());
+    const chips = (words) => words.filter((w) => !typed.includes(w)).map((w) =>
+        $("<span>").addClass("comfyinject-trigger-chip").attr({ "data-word": w, title: "Add to trigger words" }).text(w).css({
+            cursor: "pointer", border: "1px solid var(--SmartThemeBorderColor)", borderRadius: "10px",
+            padding: "0 6px", margin: "2px 4px 0 0", display: "inline-block",
+        }));
+
+    const explicit = chips(suggestions.explicit);
+    const tags = chips(suggestions.tags);
+    if (suggestions.explicit.length === 0 && suggestions.tags.length === 0) {
+        container.append($("<small>").text("This LoRA file doesn't store trigger words or training tags."));
+        return;
+    }
+    if (explicit.length > 0) {
+        container.append($("<small>").css({ display: "block" }).text("Trigger words stored in the file:"), ...explicit);
+    }
+    if (tags.length > 0) {
+        container.append($("<small>").css({ display: "block" }).text("Most common training tags (the trigger word is often among them):"), ...tags);
+    }
+}
+
+/** Splits a comma-separated field into trimmed words. */
+function splitWords(text) {
+    return String(text ?? "").split(",").map((w) => w.trim()).filter(Boolean);
+}
+
+/** Loads and shows suggestions for every row currently in the panel. */
+function refreshTriggerSuggestions() {
+    $("#comfyinject_lora_list .comfyinject-lora-suggest").each(function () {
+        const container = $(this);
+        const file = container.attr("data-file");
+        loadTriggerSuggestions(file).then((result) => {
+            // The panel may have been re-rendered meanwhile; only fill a box still showing this file
+            if (container.closest("body").length && container.attr("data-file") === file) {
+                renderTriggerSuggestions(container, result);
+            }
+        });
+    });
+}
+
+/** Saves the trigger words for a LoRA file (an empty field removes them). */
+function saveTriggerWords(file, text) {
+    const settings = getSettings();
+    const triggers = { ...(settings.lora_triggers ?? {}) };
+    const clean = splitWords(text).join(", ");
+    if (clean) triggers[file] = clean;
+    else delete triggers[file];
+    settings.lora_triggers = triggers;
+    saveSettings();
 }
 
 /**
@@ -329,6 +432,7 @@ function renderLoraPanel() {
         missing,
     }));
     panel.show();
+    refreshTriggerSuggestions();
 }
 
 /**
@@ -388,6 +492,33 @@ function wireLoraEvents() {
         if (Number.isFinite(v)) updateLoraEntry(nodeOf(this), { strength_clip: v });
     });
     list.on("change", ".comfyinject-lora-model, .comfyinject-lora-clip", () => renderLoraPanel());
+    // Trigger words save while typing (raw, so typing a comma isn't undone);
+    // they're tidied when the field is left
+    list.on("input", ".comfyinject-lora-triggers", function () {
+        const settings = getSettings();
+        const file = $(this).attr("data-file");
+        const triggers = { ...(settings.lora_triggers ?? {}) };
+        if ($(this).val().trim()) triggers[file] = $(this).val();
+        else delete triggers[file];
+        settings.lora_triggers = triggers;
+        saveSettings();
+    });
+    list.on("change", ".comfyinject-lora-triggers", function () {
+        saveTriggerWords($(this).attr("data-file"), $(this).val());
+        $(this).val(getSettings().lora_triggers[$(this).attr("data-file")] ?? "");
+        const suggest = $(this).closest(".comfyinject-lora-row").find(".comfyinject-lora-suggest");
+        loadTriggerSuggestions(suggest.attr("data-file")).then((r) => renderTriggerSuggestions(suggest, r));
+    });
+    list.on("click", ".comfyinject-trigger-chip", function () {
+        const row = $(this).closest(".comfyinject-lora-row");
+        const field = row.find(".comfyinject-lora-triggers");
+        const words = splitWords(field.val());
+        words.push($(this).attr("data-word"));
+        saveTriggerWords(field.attr("data-file"), words.join(", "));
+        field.val(getSettings().lora_triggers[field.attr("data-file")] ?? "");
+        const suggest = row.find(".comfyinject-lora-suggest");
+        loadTriggerSuggestions(suggest.attr("data-file")).then((r) => renderTriggerSuggestions(suggest, r));
+    });
     list.on("click", ".comfyinject-lora-reset", function () {
         updateLoraEntry(nodeOf(this), null);
         renderLoraPanel();
@@ -805,7 +936,7 @@ function wireEvents() {
     // Reset button — resets everything except comfy_host, checkpoint, and workflow
     $("#comfyinject_reset").on("click", function () {
         const settings = getSettings();
-        const { comfy_host, checkpoint, workflow, profiles, active_profile, lora_overrides, lora_separate_strengths } = settings;
+        const { comfy_host, checkpoint, workflow, profiles, active_profile, lora_overrides, lora_separate_strengths, lora_triggers } = settings;
 
         // Reset to defaults
         Object.assign(settings, structuredClone(defaultSettings));
@@ -817,6 +948,7 @@ function wireEvents() {
         // LoRA adjustments belong with the workflow, not Advanced Settings
         settings.lora_overrides = lora_overrides;
         settings.lora_separate_strengths = lora_separate_strengths;
+        settings.lora_triggers = lora_triggers;
 
         // Restore the profile store — resetting the live values must never delete
         // saved profiles. The active profile stays selected and shows as modified.

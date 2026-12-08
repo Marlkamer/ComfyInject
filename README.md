@@ -8,7 +8,7 @@
 > - **Profiles**: save the generation settings under a name and switch between them from the settings panel. See [Profiles](#profiles).
 > - **No-placeholder workflows**: use a plain "Export (API)" workflow from ComfyUI as-is, without adding placeholders by hand; SillyTavern-style `%placeholders%` are accepted too. See [Workflows without placeholders](#workflows-without-placeholders).
 > - **Model check**: the note under the Workflow field says whether the workflow's model loader can load the model in the Checkpoint field. See [Model check](#model-check).
-> - **LoRA panel**: change the strength of the LoRAs already in the workflow, switch them on or off, or swap which LoRA file is used, without re-exporting the workflow. See [LoRA panel](#lora-panel).
+> - **LoRA panel**: change the strength of the LoRAs already in the workflow, switch them on or off, or swap which LoRA file is used, without re-exporting the workflow, and give each LoRA file its trigger words. See [LoRA panel](#lora-panel).
 >
 > Everything else works as in the original, and the original's documentation below still applies. All credit for ComfyInject itself goes to its original author. Like the original, this fork is licensed under the [AGPL-3.0](LICENSE).
 
@@ -389,7 +389,11 @@ When the workflow contains LoRAs, a **LoRAs** panel appears under the Workflow f
 - **Swap the LoRA file**, from the LoRAs installed in ComfyUI's `loras` folder.
 - **Change its strength.** By default one strength sets both the model and the text-encoder (clip) strength. Tick **Separate model and text-encoder strengths** to set them individually. `LoraLoaderModelOnly` has only a model strength.
 
-The ↺ button on a row puts that LoRA back to the workflow's own values. Changes apply when generating; the workflow file is never modified. They're saved with the current workflow and are part of profiles, so one workflow file can serve several profiles with different LoRA setups.
+- **Give it trigger words** (optional). Many LoRAs only take effect when a certain word is in the prompt. Type those words in the row's **Trigger words** field (comma-separated) and they're added to the prompt, right after the prepend prompt, whenever that LoRA is on. Switch the LoRA off and its words aren't added. Trigger words are saved **per LoRA file**, so you type them once and every workflow and profile using that file gets them, and a swapped file brings its own. Leave the field empty for LoRAs that don't need any.
+
+Under the field, the panel shows suggestions read from the LoRA file, when the file stores any: trigger words the trainer recorded, and the most common tags from its training captions (the trigger word is often among these, alongside ordinary tags). Click a suggestion to add it. Many LoRA files store neither, especially for newer models; the panel says so.
+
+The ↺ button on a row puts that LoRA back to the workflow's own values (its trigger words stay, as they belong to the file). Changes apply when generating; the workflow file is never modified. They're saved with the current workflow and are part of profiles, so one workflow file can serve several profiles with different LoRA setups.
 
 The panel only adjusts LoRAs that are already in the workflow; it doesn't add or remove LoRA nodes. It supports the built-in `LoraLoader` and `LoraLoaderModelOnly` nodes on the sampler's model path. If a workflow arranges LoRAs differently (another LoRA node type, a LoRA that isn't on that path, or a model path that splits), the panel says so and the workflow's own LoRA settings are used.
 
