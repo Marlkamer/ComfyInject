@@ -481,6 +481,36 @@ export function bindWorkflow(workflow, values, { mode = "auto" } = {}) {
 }
 
 /**
+ * Where the Checkpoint value will be written: every node input that holds a model
+ * placeholder, plus the loader the no-placeholder fill found (if any). Used by the
+ * model check to ask ComfyUI which models those inputs accept.
+ * @param {object} workflow
+ * @param {ReturnType<typeof planAutoFill>} plan
+ * @returns {Array<{ nodeId: string, input: string, classType: string, title: string }>}
+ */
+export function findModelTargets(workflow, plan) {
+    const targets = [];
+    const add = (nodeId, input) => {
+        if (targets.some((t) => t.nodeId === nodeId && t.input === input)) return;
+        const node = workflow[nodeId];
+        targets.push({ nodeId, input, classType: node.class_type, title: node._meta?.title ?? "" });
+    };
+
+    const patterns = placeholderPatternsFor("CHECKPOINT");
+    for (const [id, node] of nodesOf(workflow)) {
+        for (const [name, value] of Object.entries(node.inputs ?? {})) {
+            if (typeof value === "string" && patterns.some((p) => p.test(value))) add(id, name);
+        }
+    }
+    if (plan?.active) {
+        for (const b of plan.bindings) {
+            if (b.role === "CHECKPOINT") add(b.nodeId, b.input);
+        }
+    }
+    return targets;
+}
+
+/**
  * Human-readable summary of a plan, one entry per line, each with a level so the
  * settings panel can colour lines individually:
  *   ok      — a value will reach the workflow (filled automatically or by placeholder)

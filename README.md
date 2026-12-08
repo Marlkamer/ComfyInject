@@ -7,6 +7,7 @@
 > **What this fork changes** (modified from the original starting December 2026):
 > - **Profiles**: save the generation settings under a name and switch between them from the settings panel. See [Profiles](#profiles).
 > - **No-placeholder workflows**: use a plain "Export (API)" workflow from ComfyUI as-is, without adding placeholders by hand; SillyTavern-style `%placeholders%` are accepted too. See [Workflows without placeholders](#workflows-without-placeholders).
+> - **Model check**: the note under the Workflow field says whether the workflow's model loader can load the model in the Checkpoint field. See [Model check](#model-check).
 >
 > Everything else works as in the original, and the original's documentation below still applies. All credit for ComfyInject itself goes to its original author. Like the original, this fork is licensed under the [AGPL-3.0](LICENSE).
 
@@ -378,6 +379,16 @@ You don't have to add placeholders. Build the workflow in ComfyUI, use **Export 
 | Model | The `CheckpointLoaderSimple` / `UNETLoader` that the sampler's `model` input leads back to, through any LoRA loaders |
 
 The note under the Workflow field shows exactly which node gets which value, and lists anything it couldn't place (for example `SamplerCustomAdvanced` graphs, or a negative that shares the positive's encoder). For those, add placeholders.
+
+### Model check
+
+The note under the Workflow field also checks the Checkpoint field against the workflow. Each ComfyUI loader reads its own model folder: **Load Checkpoint** (`CheckpointLoaderSimple`) reads `checkpoints/`, while **Load Diffusion Model** (`UNETLoader`) reads `diffusion_models/`. The Checkpoint dropdown lists `checkpoints/`, so a model picked there can still be one the workflow's loader can't load. ComfyInject asks ComfyUI which models the loader accepts and adds one line:
+
+- **Green**: the loader can load the model.
+- **Red**: it can't. The model is in another folder, or the name has a typo, or the file was moved, renamed or deleted.
+- **Amber**: the check couldn't run (ComfyUI not reachable, or the Checkpoint field is empty).
+
+The check runs when the workflow is checked and whenever the Checkpoint field or the ComfyUI host changes. It only warns: generation still goes ahead, and ComfyUI decides. It covers the loader the model is written into, whether through a placeholder or a no-placeholder workflow; when the model isn't written into the workflow at all, there's nothing to check.
 
 Placeholders always win. **No-placeholder workflows** in Advanced Settings controls the rest: *Only workflows without any placeholders* (default) leaves any workflow that has placeholders exactly as before; *Also fill gaps in workflows with placeholders* also fills values left hard-coded in such a workflow; *Off* uses placeholders only.
 
