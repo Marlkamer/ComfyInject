@@ -15,7 +15,7 @@
             <!-- Profiles -->
             <div id="comfyinject_profile_bar" style="margin-top: 4px;">
                 <label for="comfyinject_profile_select">Profile</label>
-                <small style="display: block; margin-bottom: 4px;">Saves the checkpoint, workflow and everything in Advanced Settings except Max Poll Attempts and Marker Repair Notifications. The host is not part of a profile.</small>
+                <small style="display: block; margin-bottom: 4px;">Saves the checkpoint, workflow, LoRA settings and everything in Advanced Settings except Max Poll Attempts and Marker Repair Notifications. The host is not part of a profile.</small>
                 <div class="flex-container flexGap5 alignItemsCenter">
                     <select id="comfyinject_profile_select" class="text_pole" style="flex: 1; min-width: 0;">
                         <!-- Populated by ui.js -->
@@ -52,6 +52,20 @@
                 <small style="display: block; margin-bottom: 4px;">Filename of the workflow JSON in the workflows folder.</small>
                 <input id="comfyinject_workflow" type="text" class="text_pole" placeholder="comfyinject_default.json" />
                 <small id="comfyinject_workflow_mapping" style="display: none; white-space: pre-line; margin-top: 4px;"></small>
+            </div>
+
+            <!-- LoRAs (shown once a workflow has been read) -->
+            <div id="comfyinject_lora_panel" style="display: none; margin-top: 8px;">
+                <label>LoRAs</label>
+                <small style="display: block; margin-bottom: 4px;">Adjust the LoRAs already in the workflow. Applied when generating; the workflow file isn't changed.</small>
+                <label id="comfyinject_lora_separate_row" class="checkbox_label" for="comfyinject_lora_separate">
+                    <input id="comfyinject_lora_separate" type="checkbox" />
+                    <span>Separate model and text-encoder strengths</span>
+                </label>
+                <div id="comfyinject_lora_list">
+                    <!-- Populated by ui.js -->
+                </div>
+                <small id="comfyinject_lora_note" style="display: none; margin-top: 4px;"></small>
             </div>
 
             <hr class="sysHR" />

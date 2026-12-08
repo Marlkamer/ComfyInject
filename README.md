@@ -8,6 +8,7 @@
 > - **Profiles**: save the generation settings under a name and switch between them from the settings panel. See [Profiles](#profiles).
 > - **No-placeholder workflows**: use a plain "Export (API)" workflow from ComfyUI as-is, without adding placeholders by hand; SillyTavern-style `%placeholders%` are accepted too. See [Workflows without placeholders](#workflows-without-placeholders).
 > - **Model check**: the note under the Workflow field says whether the workflow's model loader can load the model in the Checkpoint field. See [Model check](#model-check).
+> - **LoRA panel**: change the strength of the LoRAs already in the workflow, switch them on or off, or swap which LoRA file is used, without re-exporting the workflow. See [LoRA panel](#lora-panel).
 >
 > Everything else works as in the original, and the original's documentation below still applies. All credit for ComfyInject itself goes to its original author. Like the original, this fork is licensed under the [AGPL-3.0](LICENSE).
 
@@ -194,7 +195,7 @@ To reset all advanced settings back to defaults while keeping your host, checkpo
 
 The **Profile** bar under the host field saves the generation settings under a name so you can switch between setups (for example one per checkpoint) in one tap.
 
-A profile stores the checkpoint, workflow, prepend/negative/append prompts, steps, CFG, sampler, scheduler, denoise, resolutions and resolution lock, shot tags and shot lock, and seed control. It does **not** store the ComfyUI host, Max Poll Attempts or Marker Repair Notifications; those stay the same whichever profile is loaded.
+A profile stores the checkpoint, workflow, LoRA panel settings, prepend/negative/append prompts, steps, CFG, sampler, scheduler, denoise, resolutions and resolution lock, shot tags and shot lock, and seed control. It does **not** store the ComfyUI host, Max Poll Attempts or Marker Repair Notifications; those stay the same whichever profile is loaded.
 
 - **Dropdown**: load a profile. If the current profile has unsaved changes you'll be asked before they're discarded. "— No profile —" detaches without changing any values.
 - **Save** (disk icon): write the current values into the selected profile (or name a new one if none is selected).
@@ -379,6 +380,20 @@ You don't have to add placeholders. Build the workflow in ComfyUI, use **Export 
 | Model | The `CheckpointLoaderSimple` / `UNETLoader` that the sampler's `model` input leads back to, through any LoRA loaders |
 
 The note under the Workflow field shows exactly which node gets which value, and lists anything it couldn't place (for example `SamplerCustomAdvanced` graphs, or a negative that shares the positive's encoder). For those, add placeholders.
+
+### LoRA panel
+
+When the workflow contains LoRAs, a **LoRAs** panel appears under the Workflow field with one row per LoRA, in the order they sit between the model loader and the sampler. For each one you can:
+
+- **Switch it on or off.** Off skips the LoRA node for that generation (like bypassing it in ComfyUI), so the LoRA file isn't loaded at all. This is different from strength 0, which still loads it.
+- **Swap the LoRA file**, from the LoRAs installed in ComfyUI's `loras` folder.
+- **Change its strength.** By default one strength sets both the model and the text-encoder (clip) strength. Tick **Separate model and text-encoder strengths** to set them individually. `LoraLoaderModelOnly` has only a model strength.
+
+The ↺ button on a row puts that LoRA back to the workflow's own values. Changes apply when generating; the workflow file is never modified. They're saved with the current workflow and are part of profiles, so one workflow file can serve several profiles with different LoRA setups.
+
+The panel only adjusts LoRAs that are already in the workflow; it doesn't add or remove LoRA nodes. It supports the built-in `LoraLoader` and `LoraLoaderModelOnly` nodes on the sampler's model path. If a workflow arranges LoRAs differently (another LoRA node type, a LoRA that isn't on that path, or a model path that splits), the panel says so and the workflow's own LoRA settings are used.
+
+If the workflow file is re-exported and a saved setting no longer fits its node (a different LoRA at that node), that setting isn't applied: the panel shows an amber line and the workflow's own values are used. When ComfyUI can't be reached, strengths and on/off still work, but swapping isn't available. A LoRA file that isn't installed is shown in red.
 
 ### Model check
 
