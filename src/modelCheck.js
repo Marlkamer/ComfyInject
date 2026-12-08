@@ -60,7 +60,7 @@ export function describeModelCheck(targets, model, results) {
         const label = nodeLabel(target);
         const result = results[target.classType];
         if (!result || result.status === "unknown-class") {
-            lines.push({ text: `Couldn't check the model: ComfyUI doesn't know the ${target.classType} node used by ${label}.`, level: "caution" });
+            lines.push({ text: `Couldn't check the model: ComfyUI doesn't have the workflow's ${target.classType} node (#${target.nodeId}).`, level: "caution" });
         } else if (result.status === "not-a-list") {
             lines.push({ text: `Model not checked: ${label} doesn't take its model from a list.`, level: "info" });
         } else if (result.options.includes(model)) {
