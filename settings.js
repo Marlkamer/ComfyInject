@@ -43,6 +43,23 @@ export const defaultSettings = Object.freeze({
     // "off"    = placeholders only (the original behaviour)
     no_placeholder_mode: "auto",
 
+    // --- LoRA panel ---
+    // Adjustments to the LoRAs in the current workflow, applied at generation time
+    // (the workflow file is never changed). Only kept for one workflow: "workflow"
+    // is the file they were made for. Each entry, keyed by node id:
+    //   { file_name, enabled, lora_name, strength_model, strength_clip }
+    // where file_name is the LoRA the workflow file had, used to check the saved
+    // adjustment still fits the node.
+    lora_overrides: { workflow: "", loras: {} },
+    // false = one strength per LoRA (model and text encoder kept equal)
+    // true  = separate model and text-encoder (clip) strengths
+    lora_separate_strengths: false,
+    // Trigger words per LoRA file, keyed by the file name as ComfyUI lists it
+    // (e.g. "anima/style.safetensors"). Added to the prompt, right after the
+    // prepend prompt, for every LoRA that's on. Not part of profiles: they belong
+    // to the file, so they're typed once and used everywhere.
+    lora_triggers: {},
+
     // --- Polling ---
     // Maximum number of 1-second polls before giving up on an image.
     max_poll_attempts: 180,
@@ -130,4 +147,6 @@ export const PROFILE_KEYS = Object.freeze([
     "seed_lock_mode",
     "seed_lock_value",
     "shot_tags",
+    "lora_overrides",
+    "lora_separate_strengths",
 ]);

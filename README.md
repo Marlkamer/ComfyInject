@@ -7,6 +7,8 @@
 > **What this fork changes** (modified from the original starting December 2026):
 > - **Profiles**: save the generation settings under a name and switch between them from the settings panel. See [Profiles](#profiles).
 > - **No-placeholder workflows**: use a plain "Export (API)" workflow from ComfyUI as-is, without adding placeholders by hand; SillyTavern-style `%placeholders%` are accepted too. See [Workflows without placeholders](#workflows-without-placeholders).
+> - **Model check**: the note under the Workflow field says whether the workflow's model loader can load the model in the Checkpoint field. See [Model check](#model-check).
+> - **LoRA panel**: change the strength of the LoRAs already in the workflow, switch them on or off, or swap which LoRA file is used, without re-exporting the workflow, and give each LoRA file its trigger words. See [LoRA panel](#lora-panel).
 >
 > Everything else works as in the original, and the original's documentation below still applies. All credit for ComfyInject itself goes to its original author. Like the original, this fork is licensed under the [AGPL-3.0](LICENSE).
 
@@ -193,7 +195,7 @@ To reset all advanced settings back to defaults while keeping your host, checkpo
 
 The **Profile** bar under the host field saves the generation settings under a name so you can switch between setups (for example one per checkpoint) in one tap.
 
-A profile stores the checkpoint, workflow, prepend/negative/append prompts, steps, CFG, sampler, scheduler, denoise, resolutions and resolution lock, shot tags and shot lock, and seed control. It does **not** store the ComfyUI host, Max Poll Attempts or Marker Repair Notifications; those stay the same whichever profile is loaded.
+A profile stores the checkpoint, workflow, LoRA panel settings, prepend/negative/append prompts, steps, CFG, sampler, scheduler, denoise, resolutions and resolution lock, shot tags and shot lock, and seed control. It does **not** store the ComfyUI host, Max Poll Attempts or Marker Repair Notifications; those stay the same whichever profile is loaded.
 
 - **Dropdown**: load a profile. If the current profile has unsaved changes you'll be asked before they're discarded. "— No profile —" detaches without changing any values.
 - **Save** (disk icon): write the current values into the selected profile (or name a new one if none is selected).
@@ -378,6 +380,34 @@ You don't have to add placeholders. Build the workflow in ComfyUI, use **Export 
 | Model | The `CheckpointLoaderSimple` / `UNETLoader` that the sampler's `model` input leads back to, through any LoRA loaders |
 
 The note under the Workflow field shows exactly which node gets which value, and lists anything it couldn't place (for example `SamplerCustomAdvanced` graphs, or a negative that shares the positive's encoder). For those, add placeholders.
+
+### LoRA panel
+
+When the workflow contains LoRAs, a **LoRAs** panel appears under the Workflow field with one row per LoRA, in the order they sit between the model loader and the sampler. For each one you can:
+
+- **Switch it on or off.** Off skips the LoRA node for that generation (like bypassing it in ComfyUI), so the LoRA file isn't loaded at all. This is different from strength 0, which still loads it.
+- **Swap the LoRA file**, from the LoRAs installed in ComfyUI's `loras` folder.
+- **Change its strength.** By default one strength sets both the model and the text-encoder (clip) strength. Tick **Separate model and text-encoder strengths** to set them individually. `LoraLoaderModelOnly` has only a model strength.
+
+- **Give it trigger words** (optional). Many LoRAs only take effect when a certain word is in the prompt. Type those words in the row's **Trigger words** field (comma-separated) and they're added to the prompt, right after the prepend prompt, whenever that LoRA is on. Switch the LoRA off and its words aren't added. Trigger words are saved **per LoRA file**, so you type them once and every workflow and profile using that file gets them, and a swapped file brings its own. Leave the field empty for LoRAs that don't need any.
+
+Under the field, the panel shows suggestions read from the LoRA file, when the file stores any: trigger words the trainer recorded, and the most common tags from its training captions (the trigger word is often among these, alongside ordinary tags). Click a suggestion to add it. Many LoRA files store neither, especially for newer models; the panel says so.
+
+The ↺ button on a row puts that LoRA back to the workflow's own values (its trigger words stay, as they belong to the file). Changes apply when generating; the workflow file is never modified. They're saved with the current workflow and are part of profiles, so one workflow file can serve several profiles with different LoRA setups.
+
+The panel only adjusts LoRAs that are already in the workflow; it doesn't add or remove LoRA nodes. It supports the built-in `LoraLoader` and `LoraLoaderModelOnly` nodes on the sampler's model path. If a workflow arranges LoRAs differently (another LoRA node type, a LoRA that isn't on that path, or a model path that splits), the panel says so and the workflow's own LoRA settings are used.
+
+If the workflow file is re-exported and a saved setting no longer fits its node (a different LoRA at that node), that setting isn't applied: the panel shows an amber line and the workflow's own values are used. When ComfyUI can't be reached, strengths and on/off still work, but swapping isn't available. A LoRA file that isn't installed is shown in red.
+
+### Model check
+
+The note under the Workflow field also checks the Checkpoint field against the workflow. Each ComfyUI loader reads its own model folder: **Load Checkpoint** (`CheckpointLoaderSimple`) reads `checkpoints/`, while **Load Diffusion Model** (`UNETLoader`) reads `diffusion_models/`. The Checkpoint dropdown lists `checkpoints/`, so a model picked there can still be one the workflow's loader can't load. ComfyInject asks ComfyUI which models the loader accepts and adds one line:
+
+- **Green**: the loader can load the model.
+- **Red**: it can't. The model is in another folder, or the name has a typo, or the file was moved, renamed or deleted.
+- **Amber**: the check couldn't run (ComfyUI not reachable, or the Checkpoint field is empty).
+
+The check runs when the workflow is checked and whenever the Checkpoint field or the ComfyUI host changes. It only warns: generation still goes ahead, and ComfyUI decides. It covers the loader the model is written into, whether through a placeholder or a no-placeholder workflow; when the model isn't written into the workflow at all, there's nothing to check.
 
 Placeholders always win. **No-placeholder workflows** in Advanced Settings controls the rest: *Only workflows without any placeholders* (default) leaves any workflow that has placeholders exactly as before; *Also fill gaps in workflows with placeholders* also fills values left hard-coded in such a workflow; *Off* uses placeholders only.
 
