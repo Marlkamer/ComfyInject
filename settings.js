@@ -54,6 +54,11 @@ export const defaultSettings = Object.freeze({
     // false = one strength per LoRA (model and text encoder kept equal)
     // true  = separate model and text-encoder (clip) strengths
     lora_separate_strengths: false,
+    // Trigger words per LoRA file, keyed by the file name as ComfyUI lists it
+    // (e.g. "anima/style.safetensors"). Added to the prompt, right after the
+    // prepend prompt, for every LoRA that's on. Not part of profiles: they belong
+    // to the file, so they're typed once and used everywhere.
+    lora_triggers: {},
 
     // --- Polling ---
     // Maximum number of 1-second polls before giving up on an image.

@@ -221,3 +221,75 @@ export function describeLoraLines(found, match, { available, missing = [] }) {
     }
     return lines;
 }
+
+// ---------------------------------------------------------------------------
+// Trigger words
+// ---------------------------------------------------------------------------
+
+/**
+ * Trigger words to add to the prompt: those saved for the LoRA file each LoRA
+ * will actually use, for every LoRA that's on. Duplicates are added once.
+ * @param {ReturnType<typeof findLoras>} found
+ * @param {Object<string, object>} applied - from matchLoraOverrides
+ * @param {boolean} separate
+ * @param {Object<string, string>|undefined} triggers - settings.lora_triggers, keyed by LoRA file name
+ * @returns {string[]}
+ */
+export function activeTriggerWords(found, applied, separate, triggers) {
+    if (found.status !== "ok" || !triggers) return [];
+    const words = [];
+    for (const lora of found.loras) {
+        const value = effectiveLora(lora, applied[lora.nodeId], separate);
+        if (!value.enabled) continue;
+        const text = (triggers[value.lora_name] ?? "").trim().replace(/^,+|,+$/g, "").trim();
+        if (text && !words.includes(text)) words.push(text);
+    }
+    return words;
+}
+
+/**
+ * Suggestions read from a LoRA file's stored information (ComfyUI's
+ * /view_metadata/loras). Many files store none.
+ *   explicit — trigger words the trainer recorded as such (e.g. modelspec.trigger_phrase)
+ *   tags     — the most common tags in the training captions (kohya's ss_tag_frequency);
+ *              the trigger word is often among them, but so are ordinary tags
+ * @param {object|null} metadata
+ * @param {number} [maxTags=12]
+ * @returns {{ explicit: string[], tags: string[] }}
+ */
+export function suggestTriggerWords(metadata, maxTags = 12) {
+    const out = { explicit: [], tags: [] };
+    if (!metadata || typeof metadata !== "object") return out;
+
+    const addUnique = (list, word) => {
+        const w = String(word).trim();
+        if (w && !list.includes(w)) list.push(w);
+    };
+
+    for (const [key, value] of Object.entries(metadata)) {
+        if (/trigger/i.test(key) && typeof value === "string") {
+            for (const part of value.split(",")) addUnique(out.explicit, part);
+        }
+    }
+
+    let frequency = metadata.ss_tag_frequency;
+    if (typeof frequency === "string") {
+        try { frequency = JSON.parse(frequency); } catch { frequency = null; }
+    }
+    if (frequency && typeof frequency === "object") {
+        const totals = new Map();
+        for (const folder of Object.values(frequency)) {
+            if (!folder || typeof folder !== "object") continue;
+            for (const [tag, count] of Object.entries(folder)) {
+                const t = tag.trim();
+                if (t && Number.isFinite(count)) totals.set(t, (totals.get(t) ?? 0) + count);
+            }
+        }
+        const sorted = [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+        for (const t of sorted) {
+            if (out.tags.length >= maxTags) break;
+            if (!out.explicit.includes(t)) addUnique(out.tags, t);
+        }
+    }
+    return out;
+}
