@@ -281,13 +281,16 @@ function buildLoraRow(lora, entry, value, separate) {
 
     const strengths = $("<div>").addClass("flex-container flexGap5 alignItemsCenter").css({ marginTop: "4px" });
     const number = (cls, v) => $("<input type=\"number\">").addClass(`text_pole ${cls}`).attr("step", 0.05).css({ width: "6em" }).val(v);
+    // The ± buttons nudge a strength by 0.1; typing in the field still works
+    const step = (dir) => $("<div>").addClass(`menu_button fa-solid ${dir > 0 ? "fa-plus" : "fa-minus"} comfyinject-lora-step`)
+        .attr({ title: `${dir > 0 ? "Increase" : "Decrease"} by 0.1`, "data-dir": dir });
     if (separate && lora.hasClip) {
         strengths.append(
-            $("<span>").text("Model"), number("comfyinject-lora-model", value.strength_model),
-            $("<span>").text("Text encoder"), number("comfyinject-lora-clip", value.strength_clip),
+            $("<span>").text("Model"), number("comfyinject-lora-model", value.strength_model), step(-1), step(1),
+            $("<span>").text("Text encoder"), number("comfyinject-lora-clip", value.strength_clip), step(-1), step(1),
         );
     } else {
-        strengths.append($("<span>").text("Strength"), number("comfyinject-lora-model", value.strength_model));
+        strengths.append($("<span>").text("Strength"), number("comfyinject-lora-model", value.strength_model), step(-1), step(1));
     }
     body.append(strengths);
 
@@ -490,6 +493,19 @@ function wireLoraEvents() {
     list.on("input", ".comfyinject-lora-clip", function () {
         const v = parseFloat($(this).val());
         if (Number.isFinite(v)) updateLoraEntry(nodeOf(this), { strength_clip: v });
+    });
+    // The ± buttons nudge their field by 0.1 and save like typing does; no
+    // re-render, so clicking doesn't rebuild the rows under the pointer. In
+    // joined mode the clip strength is stored alongside, so both stay in step.
+    list.on("click", ".comfyinject-lora-step", function () {
+        const input = $(this).siblings("input");
+        const v = parseFloat(input.val());
+        if (!Number.isFinite(v)) return;
+        // Round to 2 decimals: 0.7 - 0.1 is 0.6000000000000001 in floats
+        const next = Math.round((v + Number($(this).attr("data-dir")) * 0.1) * 100) / 100;
+        input.val(next);
+        if (input.hasClass("comfyinject-lora-clip")) updateLoraEntry(nodeOf(input), { strength_clip: next });
+        else updateLoraEntry(nodeOf(input), getSettings().lora_separate_strengths ? { strength_model: next } : { strength_model: next, strength_clip: next });
     });
     list.on("change", ".comfyinject-lora-model, .comfyinject-lora-clip", () => renderLoraPanel());
     // Trigger words save while typing (raw, so typing a comma isn't undone);
