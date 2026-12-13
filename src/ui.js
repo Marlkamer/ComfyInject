@@ -246,6 +246,9 @@ async function fetchLoraList() {
     renderLoraPanel();
 }
 
+// The ↺ button that appears once a LoRA has an adjustment of its own
+const loraResetButton = () => $("<div>").addClass("menu_button fa-solid fa-rotate-left comfyinject-lora-reset").attr("title", "Back to the workflow's values");
+
 /**
  * Builds one LoRA's controls: on/off, the LoRA file, and its strength(s).
  */
@@ -255,7 +258,7 @@ function buildLoraRow(lora, entry, value, separate) {
         border: "1px solid var(--SmartThemeBorderColor)", borderRadius: "4px", padding: "6px", marginTop: "4px",
     });
 
-    const head = $("<div>").addClass("flex-container flexGap5 alignItemsCenter");
+    const head = $("<div>").addClass("flex-container flexGap5 alignItemsCenter comfyinject-lora-head");
     const toggle = $("<input type=\"checkbox\">").addClass("comfyinject-lora-enabled").prop("checked", value.enabled);
     head.append(
         $("<label>").addClass("checkbox_label").css({ flex: 1, minWidth: 0 })
@@ -263,7 +266,7 @@ function buildLoraRow(lora, entry, value, separate) {
             .append(toggle, $("<span>").text(lora.label)),
     );
     if (entry) {
-        head.append($("<div>").addClass("menu_button fa-solid fa-rotate-left comfyinject-lora-reset").attr("title", "Back to the workflow's values"));
+        head.append(loraResetButton());
     }
     row.append(head);
 
@@ -311,7 +314,7 @@ function buildLoraRow(lora, entry, value, separate) {
 
     // One strength per LoRA, but the file has two different ones: say what will happen
     if (!separate && lora.hasClip && !entry && lora.strength_clip !== lora.strength_model) {
-        body.append($("<small>").css({ display: "block", marginTop: "2px" })
+        body.append($("<small>").addClass("comfyinject-lora-hint").css({ display: "block", marginTop: "2px" })
             .text(`The workflow sets the text encoder to ${lora.strength_clip}. Changing the strength sets both.`));
     }
     row.append(body);
@@ -509,6 +512,14 @@ function wireLoraEvents() {
         input.val(next);
         if (input.hasClass("comfyinject-lora-clip")) updateLoraEntry(nodeOf(input), { strength_clip: next });
         else updateLoraEntry(nodeOf(input), getSettings().lora_separate_strengths ? { strength_model: next } : { strength_model: next, strength_clip: next });
+        // The nudge is an adjustment now, so this row should already show what a
+        // re-render would: the ↺ button, and the "workflow sets…" hint gone.
+        // This row only — the panel must not rebuild under the pointer.
+        const row = $(this).closest(".comfyinject-lora-row");
+        if (getSettings().lora_overrides?.loras?.[nodeOf(row)]) {
+            if (!row.find(".comfyinject-lora-reset").length) row.find(".comfyinject-lora-head").append(loraResetButton());
+            row.find(".comfyinject-lora-hint").remove();
+        }
     });
     list.on("change", ".comfyinject-lora-model, .comfyinject-lora-clip", () => renderLoraPanel());
     // Trigger words save while typing (raw, so typing a comma isn't undone);
