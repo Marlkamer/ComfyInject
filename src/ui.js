@@ -283,19 +283,24 @@ function buildLoraRow(lora, entry, value, separate) {
     body.append(select);
 
     const strengths = $("<div>").addClass("flex-container flexGap5 alignItemsCenter").css({ marginTop: "4px" });
-    const number = (cls, v) => $("<input type=\"number\">").addClass(`text_pole ${cls}`).attr("step", 0.05).css({ width: "6em" }).val(v);
+    const number = (cls, v) => $("<input type=\"number\">").addClass(`text_pole ${cls}`).attr("step", 0.05).css({ width: "4.5em" }).val(v);
     // The ± buttons nudge a strength by 0.1; typing in the field still works.
     // Each button carries its own field's class (data-target): a row can hold
     // two strength fields, so the handler must never reach for a sibling's.
     const step = (dir, target) => $("<div>").addClass(`menu_button fa-solid ${dir > 0 ? "fa-plus" : "fa-minus"} comfyinject-lora-step`)
         .attr({ title: `${dir > 0 ? "Increase" : "Decrease"} by 0.1`, "data-dir": dir, "data-target": target });
+    // One nowrap group per strength (label, field, its ± buttons): when the row
+    // is too narrow for one line it wraps between strengths, never leaving a
+    // field's buttons alone on the next line.
+    const field = (label, cls, v) => $("<span>").addClass("flex-container flexGap5 alignItemsCenter").css({ flexWrap: "nowrap" }).append(
+        $("<span>").text(label), number(cls, v), step(-1, cls), step(1, cls));
     if (separate && lora.hasClip) {
         strengths.append(
-            $("<span>").text("Model"), number("comfyinject-lora-model", value.strength_model), step(-1, "comfyinject-lora-model"), step(1, "comfyinject-lora-model"),
-            $("<span>").text("Text encoder"), number("comfyinject-lora-clip", value.strength_clip), step(-1, "comfyinject-lora-clip"), step(1, "comfyinject-lora-clip"),
+            field("Model", "comfyinject-lora-model", value.strength_model),
+            field("Text encoder", "comfyinject-lora-clip", value.strength_clip),
         );
     } else {
-        strengths.append($("<span>").text("Strength"), number("comfyinject-lora-model", value.strength_model), step(-1, "comfyinject-lora-model"), step(1, "comfyinject-lora-model"));
+        strengths.append(field("Strength", "comfyinject-lora-model", value.strength_model));
     }
     body.append(strengths);
 
