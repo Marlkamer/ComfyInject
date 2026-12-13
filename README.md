@@ -387,7 +387,7 @@ When the workflow contains LoRAs, a **LoRAs** panel appears under the Workflow f
 
 - **Switch it on or off.** Off skips the LoRA node for that generation (like bypassing it in ComfyUI), so the LoRA file isn't loaded at all. This is different from strength 0, which still loads it.
 - **Swap the LoRA file**, from the LoRAs installed in ComfyUI's `loras` folder.
-- **Change its strength.** By default one strength sets both the model and the text-encoder (clip) strength. Tick **Separate model and text-encoder strengths** to set them individually. `LoraLoaderModelOnly` has only a model strength.
+- **Change its strength.** By default one strength sets both the model and the text-encoder (clip) strength. The −/+ buttons beside a field nudge it in 0.1 steps; typing a value works as before. Tick **Separate model and text-encoder strengths** to set them individually. `LoraLoaderModelOnly` has only a model strength.
 
 - **Give it trigger words** (optional). Many LoRAs only take effect when a certain word is in the prompt. Type those words in the row's **Trigger words** field (comma-separated) and they're added to the prompt, right after the prepend prompt, whenever that LoRA is on. Switch the LoRA off and its words aren't added. Trigger words are saved **per LoRA file**, so you type them once and every workflow and profile using that file gets them, and a swapped file brings its own. Leave the field empty for LoRAs that don't need any.
 

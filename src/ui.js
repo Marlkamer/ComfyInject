@@ -246,6 +246,9 @@ async function fetchLoraList() {
     renderLoraPanel();
 }
 
+// The ↺ button that appears once a LoRA has an adjustment of its own
+const loraResetButton = () => $("<div>").addClass("menu_button fa-solid fa-rotate-left comfyinject-lora-reset").attr("title", "Back to the workflow's values");
+
 /**
  * Builds one LoRA's controls: on/off, the LoRA file, and its strength(s).
  */
@@ -255,7 +258,7 @@ function buildLoraRow(lora, entry, value, separate) {
         border: "1px solid var(--SmartThemeBorderColor)", borderRadius: "4px", padding: "6px", marginTop: "4px",
     });
 
-    const head = $("<div>").addClass("flex-container flexGap5 alignItemsCenter");
+    const head = $("<div>").addClass("flex-container flexGap5 alignItemsCenter comfyinject-lora-head");
     const toggle = $("<input type=\"checkbox\">").addClass("comfyinject-lora-enabled").prop("checked", value.enabled);
     head.append(
         $("<label>").addClass("checkbox_label").css({ flex: 1, minWidth: 0 })
@@ -263,7 +266,7 @@ function buildLoraRow(lora, entry, value, separate) {
             .append(toggle, $("<span>").text(lora.label)),
     );
     if (entry) {
-        head.append($("<div>").addClass("menu_button fa-solid fa-rotate-left comfyinject-lora-reset").attr("title", "Back to the workflow's values"));
+        head.append(loraResetButton());
     }
     row.append(head);
 
@@ -280,14 +283,24 @@ function buildLoraRow(lora, entry, value, separate) {
     body.append(select);
 
     const strengths = $("<div>").addClass("flex-container flexGap5 alignItemsCenter").css({ marginTop: "4px" });
-    const number = (cls, v) => $("<input type=\"number\">").addClass(`text_pole ${cls}`).attr("step", 0.05).css({ width: "6em" }).val(v);
+    const number = (cls, v) => $("<input type=\"number\">").addClass(`text_pole ${cls}`).attr("step", 0.05).css({ width: "4.5em" }).val(v);
+    // The ± buttons nudge a strength by 0.1; typing in the field still works.
+    // Each button carries its own field's class (data-target): a row can hold
+    // two strength fields, so the handler must never reach for a sibling's.
+    const step = (dir, target) => $("<div>").addClass(`menu_button fa-solid ${dir > 0 ? "fa-plus" : "fa-minus"} comfyinject-lora-step`)
+        .attr({ title: `${dir > 0 ? "Increase" : "Decrease"} by 0.1`, "data-dir": dir, "data-target": target });
+    // One nowrap group per strength (label, field, its ± buttons): when the row
+    // is too narrow for one line it wraps between strengths, never leaving a
+    // field's buttons alone on the next line.
+    const field = (label, cls, v) => $("<span>").addClass("flex-container flexGap5 alignItemsCenter").css({ flexWrap: "nowrap" }).append(
+        $("<span>").text(label), number(cls, v), step(-1, cls), step(1, cls));
     if (separate && lora.hasClip) {
         strengths.append(
-            $("<span>").text("Model"), number("comfyinject-lora-model", value.strength_model),
-            $("<span>").text("Text encoder"), number("comfyinject-lora-clip", value.strength_clip),
+            field("Model", "comfyinject-lora-model", value.strength_model),
+            field("Text encoder", "comfyinject-lora-clip", value.strength_clip),
         );
     } else {
-        strengths.append($("<span>").text("Strength"), number("comfyinject-lora-model", value.strength_model));
+        strengths.append(field("Strength", "comfyinject-lora-model", value.strength_model));
     }
     body.append(strengths);
 
@@ -306,7 +319,7 @@ function buildLoraRow(lora, entry, value, separate) {
 
     // One strength per LoRA, but the file has two different ones: say what will happen
     if (!separate && lora.hasClip && !entry && lora.strength_clip !== lora.strength_model) {
-        body.append($("<small>").css({ display: "block", marginTop: "2px" })
+        body.append($("<small>").addClass("comfyinject-lora-hint").css({ display: "block", marginTop: "2px" })
             .text(`The workflow sets the text encoder to ${lora.strength_clip}. Changing the strength sets both.`));
     }
     row.append(body);
@@ -490,6 +503,28 @@ function wireLoraEvents() {
     list.on("input", ".comfyinject-lora-clip", function () {
         const v = parseFloat($(this).val());
         if (Number.isFinite(v)) updateLoraEntry(nodeOf(this), { strength_clip: v });
+    });
+    // The ± buttons nudge their field by 0.1 and save like typing does; no
+    // re-render, so clicking doesn't rebuild the rows under the pointer. In
+    // joined mode the clip strength is stored alongside, so both stay in step.
+    list.on("click", ".comfyinject-lora-step", function () {
+        // The button's own field only — never a neighbour's (a row can have two)
+        const input = $(this).siblings("." + $(this).attr("data-target"));
+        const v = parseFloat(input.val());
+        if (!Number.isFinite(v)) return;
+        // Round to 2 decimals: 0.7 - 0.1 is 0.6000000000000001 in floats
+        const next = Math.round((v + Number($(this).attr("data-dir")) * 0.1) * 100) / 100;
+        input.val(next);
+        if (input.hasClass("comfyinject-lora-clip")) updateLoraEntry(nodeOf(input), { strength_clip: next });
+        else updateLoraEntry(nodeOf(input), getSettings().lora_separate_strengths ? { strength_model: next } : { strength_model: next, strength_clip: next });
+        // The nudge is an adjustment now, so this row should already show what a
+        // re-render would: the ↺ button, and the "workflow sets…" hint gone.
+        // This row only — the panel must not rebuild under the pointer.
+        const row = $(this).closest(".comfyinject-lora-row");
+        if (getSettings().lora_overrides?.loras?.[nodeOf(row)]) {
+            if (!row.find(".comfyinject-lora-reset").length) row.find(".comfyinject-lora-head").append(loraResetButton());
+            row.find(".comfyinject-lora-hint").remove();
+        }
     });
     list.on("change", ".comfyinject-lora-model, .comfyinject-lora-clip", () => renderLoraPanel());
     // Trigger words save while typing (raw, so typing a comma isn't undone);
